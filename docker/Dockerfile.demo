@@ -1,0 +1,47 @@
+# ViT-VS (Scherl et al., "ViT-VS: On the Applicability of Pretrained Vision Transformer Features for
+# Generalizable Visual Servoing", IROS 2025): headless Gazebo trials of Table I, layered on the upstream image.
+#
+# Build (from the repository root):
+#   docker build -t viso_sim .
+#   docker build -f docker/Dockerfile.demo -t vitvs:demo .
+#
+# Run (NVIDIA GPU with about 2 GB free; 4 starting poses without and with image perturbation):
+#   docker run --rm --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all --cpus=3 --memory=24g \
+#       -v <out>:/out -e VITVS_OUT=/out vitvs:demo
+#   Variables (N, INDICES, CONDITIONS, STEP, RENDER, DEADLINE_S) are described in docker/run_demo.sh.
+#   <out> must be writable by uid 1000.
+#
+# Added to the upstream image: Xvfb and VirtualGL (gzserver renders the cameras on the GPU through EGL, no
+# X server needed), the compiled workspace, the DINOv2 code (the commit pinned by the authors) and its ViT-S/14 weights.
+ARG BASE=viso_sim
+FROM ${BASE}
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        xvfb libegl1 libglu1-mesa libxtst6 libxv1 ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL -o /tmp/vgl.deb \
+       https://github.com/VirtualGL/virtualgl/releases/download/3.1.1/virtualgl_3.1.1_amd64.deb \
+    && dpkg -i /tmp/vgl.deb && rm /tmp/vgl.deb
+
+# requirements.txt does not pin opencv-python: pip now installs OpenCV 5, where CV_8UC3 is 64 instead of 16, and
+# Noetic's cv_bridge (built for OpenCV 4) stops with "KeyError: 16". 4.11 is a release of the paper's time.
+RUN pip install --no-cache-dir opencv-python==4.11.0.86
+
+COPY catkin_ws /opt/catkin_ws/src
+COPY docker/vitvs_lockstep /opt/catkin_ws/src/vitvs_lockstep
+RUN . /opt/ros/noetic/setup.sh && cd /opt/catkin_ws && catkin_make -DCMAKE_BUILD_TYPE=Release -j2
+
+# The upstream extractor clones DINOv2 into /tmp and downloads the weights at the first start: do both here.
+ENV TORCH_HOME=/opt/torch
+RUN cd /opt/catkin_ws/src/ibvs/src && python3 -c \
+    "from dinov2_extractor import ViTExtractor; ViTExtractor.create_model('dinov2_vits14')"
+
+COPY docker /opt/vitvs_demo
+RUN chmod -R a+rX /opt/vitvs_demo /opt/catkin_ws /opt/torch /tmp/dinov2_stable_* \
+    && chmod +x /opt/vitvs_demo/run_demo.sh \
+    && useradd -m -u 1000 vitvs
+ENV PYTHONUNBUFFERED=1 ROSCONSOLE_STDOUT_LINE_BUFFERED=1 MPLBACKEND=Agg
+USER vitvs
+WORKDIR /home/vitvs
+ENTRYPOINT []
+CMD ["/opt/vitvs_demo/run_demo.sh"]

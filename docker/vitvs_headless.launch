@@ -1,0 +1,29 @@
+<launch>
+  <!-- Headless copy of ibvs/launch/ibvs.launch + realsense2_description/launch/gazebo.launch: same world,
+       camera model, poster and velocity node, but no RViz and no gzclient, and gzserver can be started
+       through a GL wrapper (gl_prefix, e.g. "vglrun -d egl"). -->
+  <arg name="gl_prefix" default=""/>
+  <arg name="models" default="$(find ibvs)/models"/>
+  <arg name="lockstep" default="false"/>
+  <env name="GAZEBO_MODEL_PATH" value="$(arg models)"/>
+  <param name="/use_sim_time" value="true"/>
+  <arg name="sensors" default=""/>
+  <param name="robot_description" command="python3 $(dirname)/robot_description.py
+         $(find realsense2_description)/urdf/test_d435_camera.urdf.xacro $(arg sensors)"/>
+
+  <node name="gazebo" pkg="gazebo_ros" type="gzserver" required="true" launch-prefix="$(arg gl_prefix)"
+        args="-e ode $(find ibvs)/worlds/simulation.world" unless="$(arg lockstep)"/>
+  <node name="gazebo" pkg="gazebo_ros" type="gzserver" required="true" launch-prefix="$(arg gl_prefix)"
+        args="--lockstep -s libvitvs_lockstep.so -e ode $(find ibvs)/worlds/simulation.world" if="$(arg lockstep)"/>
+  <node name="urdf_spawner" pkg="gazebo_ros" type="spawn_model"
+        args="-unpause -urdf -model realsense2_camera -param robot_description -x 0 -y 0 -z 0.61 -R 0 -P 1.5708 -Y 0"/>
+  <node name="model_spawner" pkg="gazebo_ros" type="spawn_model"
+        args="-file $(find ibvs)/models/viso/model.sdf -sdf -model resized -x 0 -y 0 -z 0.005 -R 1.5708 -P 0 -Y 1.5708"/>
+
+  <node name="robot_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher">
+    <param name="publish_frequency" type="double" value="30.0"/>
+  </node>
+  <node name="joint_state_publisher" pkg="joint_state_publisher" type="joint_state_publisher"/>
+  <node name="gazebo_vel_broadcaster" pkg="gazebo_vel_broadcaster" type="gazebo_vel_broadcaster.py"
+        unless="$(arg lockstep)"/>
+</launch>
